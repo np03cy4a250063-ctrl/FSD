@@ -1,36 +1,33 @@
 <?php
   require_once 'functions.php';
+  require_once 'connect.php';
 
-  $featuredCourses = [
-    [
-      "title" => "Web Development Basics",
-      "description" => "Learn HTML, CSS and JavaScript from scratch.",
-      "image" => "https://picsum.photos/seed/webdev/400/250",
-      "alt" => "Laptop showing web code",
-      "category" => ["Level" => "Beginner", "Length" => 6, "Subject" => "Technology"]
-    ],
-    [
-      "title" => "Mathematics Essentials",
-      "description" => "Algebra, calculus and statistics made simple.",
-      "image" => "https://picsum.photos/seed/maths/400/250",
-      "alt" => "Mathematics equations on a board",
-      "category" => ["Level" => "Intermediate", "Length" => 8, "Subject" => "Mathematics"]
-    ],
-    [
-      "title" => "Introduction to Science",
-      "description" => "Physics, chemistry and biology fundamentals.",
-      "image" => "https://picsum.photos/seed/science/400/250",
-      "alt" => "Science lab equipment",
-      "category" => ["Level" => "Beginner", "Length" => 5, "Subject" => "Science"]
-    ],
-    [
-      "title" => "Study Skills Crash Course",
-      "description" => "Note-taking, time management and exam tips.",
-      "image" => "https://picsum.photos/seed/studyskills/400/250",
-      "alt" => "Notebook and pen on a desk",
-      "category" => ["Level" => "Beginner", "Length" => 1, "Subject" => "Skills"]
-    ]
-  ];
+  $stmt = $pdo->prepare(
+    'SELECT c.CourseID, c.Title, c.Description, c.ImageURL, c.ImageAlt,
+            c.Level, c.LengthWeeks, cat.CategoryName
+     FROM Course c
+     JOIN Category cat ON cat.CategoryID = c.CategoryID
+     ORDER BY c.CourseID DESC'
+  );
+  $stmt->execute();
+  $rows = $stmt->fetchAll();
+
+  // Turn database rows into the same shape your functions already use
+  $featuredCourses = [];
+  foreach ($rows as $row) {
+    $featuredCourses[] = [
+      "id"          => (int) $row['CourseID'],
+      "title"       => $row['Title'],
+      "description" => $row['Description'] ?? '',
+      "image"       => $row['ImageURL'] ?? '',
+      "alt"         => $row['ImageAlt'] ?? $row['Title'],
+      "category"    => [
+        "Level"   => $row['Level'],
+        "Length"  => (int) $row['LengthWeeks'],
+        "Subject" => $row['CategoryName']
+      ]
+    ];
+  }
 
   $beginnerCourses = getCoursesByLevel($featuredCourses, "Beginner");
   $courseSummaries = getCourseSummaries($featuredCourses);
@@ -60,6 +57,7 @@
       <li><a href="#materials">Study Materials</a></li>
       <li><a href="#media">Video &amp; Audio</a></li>
       <li><a href="#announcements">Announcements</a></li>
+      <li><a href="add.php">Add Course</a></li>
     </ul>
   </nav>
 
@@ -78,31 +76,41 @@
         <p>StudyNest gives students one place to find courses, notes, tutorials and multimedia lessons. Pick a subject below and start learning today.</p>
       </section>
 
-      <!-- COURSES: printed with foreach -->
+      <!-- COURSES: from the database -->
       <section id="courses">
         <h2>Popular Courses</h2>
         <div class="card-row">
+          <?php if (!$featuredCourses): ?>
+            <p>No records found.</p>
+          <?php endif; ?>
+
           <?php foreach ($featuredCourses as $course): ?>
             <article class="card">
-              <img src="<?= $course["image"] ?>" alt="<?= $course["alt"] ?>">
-              <h3><?= $course["title"] ?></h3>
-              <p><?= $course["description"] ?></p>
-              <span class="tag"><?= $course["category"]["Subject"] ?> &middot; <?= $course["category"]["Level"] ?></span>
+              <?php if ($course["image"] !== ''): ?>
+                <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+              <?php endif; ?>
+              <h3><?= htmlspecialchars($course["title"]) ?></h3>
+              <p><?= htmlspecialchars($course["description"]) ?></p>
+              <span class="tag"><?= htmlspecialchars($course["category"]["Subject"]) ?> &middot; <?= htmlspecialchars($course["category"]["Level"]) ?></span>
               <a href="#">View course</a>
+              <a href="edit.php?id=<?= (int) $course["id"] ?>">Edit</a>
+              <a href="delete.php?id=<?= (int) $course["id"] ?>">Delete</a>
             </article>
           <?php endforeach; ?>
         </div>
       </section>
 
-      <!-- BEGINNER COURSES: array_filter via getCoursesByLevel() -->
+      <!-- BEGINNER COURSES -->
       <section id="beginner">
         <h2>Beginner Courses</h2>
         <div class="card-row">
           <?php foreach ($beginnerCourses as $course): ?>
             <article class="card">
-              <img src="<?= $course["image"] ?>" alt="<?= $course["alt"] ?>">
-              <h3><?= $course["title"] ?></h3>
-              <p><?= $course["description"] ?></p>
+              <?php if ($course["image"] !== ''): ?>
+                <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+              <?php endif; ?>
+              <h3><?= htmlspecialchars($course["title"]) ?></h3>
+              <p><?= htmlspecialchars($course["description"]) ?></p>
               <span class="tag"><?= formatDuration($course["category"]["Length"]) ?></span>
               <a href="#">View course</a>
             </article>
@@ -110,17 +118,17 @@
         </div>
       </section>
 
-      <!-- COURSE AT A GLANCE: array_map via getCourseSummaries() -->
+      <!-- COURSE AT A GLANCE -->
       <section id="glance">
         <h2>Course at a glance</h2>
         <ul>
           <?php foreach ($courseSummaries as $summary): ?>
-            <li><?= $summary ?></li>
+            <li><?= htmlspecialchars($summary) ?></li>
           <?php endforeach; ?>
         </ul>
       </section>
 
-      <!-- TOTAL STUDY TIME: array_reduce via getTotalWeeks() -->
+      <!-- TOTAL STUDY TIME -->
       <section id="total">
         <p class="total-time">Total study time: <?= formatDuration($totalWeeks) ?></p>
       </section>
