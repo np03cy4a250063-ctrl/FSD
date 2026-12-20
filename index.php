@@ -1,36 +1,70 @@
 <?php
   require_once 'functions.php';
+  require_once 'connect.php';
 
-  $featuredCourses = [
-    [
-      "title" => "Web Development Basics",
-      "description" => "Learn HTML, CSS and JavaScript from scratch.",
-      "image" => "https://picsum.photos/seed/webdev/400/250",
-      "alt" => "Laptop showing web code",
-      "category" => ["Level" => "Beginner", "Length" => 6, "Subject" => "Technology"]
-    ],
-    [
-      "title" => "Mathematics Essentials",
-      "description" => "Algebra, calculus and statistics made simple.",
-      "image" => "https://picsum.photos/seed/maths/400/250",
-      "alt" => "Mathematics equations on a board",
-      "category" => ["Level" => "Intermediate", "Length" => 8, "Subject" => "Mathematics"]
-    ],
-    [
-      "title" => "Introduction to Science",
-      "description" => "Physics, chemistry and biology fundamentals.",
-      "image" => "https://picsum.photos/seed/science/400/250",
-      "alt" => "Science lab equipment",
-      "category" => ["Level" => "Beginner", "Length" => 5, "Subject" => "Science"]
-    ],
-    [
-      "title" => "Study Skills Crash Course",
-      "description" => "Note-taking, time management and exam tips.",
-      "image" => "https://picsum.photos/seed/studyskills/400/250",
-      "alt" => "Notebook and pen on a desk",
-      "category" => ["Level" => "Beginner", "Length" => 1, "Subject" => "Skills"]
-    ]
-  ];
+  $search  = trim($_GET['q'] ?? '');
+  $filter  = trim($_GET['filter'] ?? '');
+  $page    = max(1, (int) ($_GET['page'] ?? 1));
+  $perPage = 3; // small so pagination is easy to test; change to 10 later
+
+  $levels = ['Beginner', 'Intermediate', 'Advanced'];
+  if (!in_array($filter, $levels, true)) {
+    $filter = '';
+  }
+
+  $where  = [];
+  $params = [];
+  if ($search !== '') {
+    $where[] = 'c.CourseName LIKE :search';
+    $params['search'] = '%' . $search . '%';
+  }
+  if ($filter !== '') {
+    $where[] = 'c.Level = :filter';
+    $params['filter'] = $filter;
+  }
+  $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+  $fromSql  = ' FROM Course c JOIN Department d ON d.DepartmentID = c.DepartmentID';
+
+  $count = $pdo->prepare('SELECT COUNT(*)' . $fromSql . $whereSql);
+  $count->execute($params);
+  $totalRecords = (int) $count->fetchColumn();
+  $totalPages   = max(1, (int) ceil($totalRecords / $perPage));
+  $page         = min($page, $totalPages);
+  $offset       = ($page - 1) * $perPage;
+
+  $sql = 'SELECT c.CourseID, c.CourseName, c.Description, c.ImageURL, c.ImageFile, c.ImageAlt,
+                 c.Level, c.DurationWeeks, d.DepartmentName'
+       . $fromSql . $whereSql
+       . ' ORDER BY c.CourseID DESC LIMIT :limit OFFSET :offset';
+
+  $stmt = $pdo->prepare($sql);
+  foreach ($params as $key => $value) {
+    $stmt->bindValue(':' . $key, $value);
+  }
+  $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+  $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+  $stmt->execute();
+  $rows = $stmt->fetchAll();
+
+  $featuredCourses = [];
+  foreach ($rows as $row) {
+    $image = !empty($row['ImageFile'])
+      ? 'uploads/' . rawurlencode($row['ImageFile'])
+      : ($row['ImageURL'] ?? '');
+
+    $featuredCourses[] = [
+      "id"          => (int) $row['CourseID'],
+      "title"       => $row['CourseName'],
+      "description" => $row['Description'] ?? '',
+      "image"       => $image,
+      "alt"         => $row['ImageAlt'] ?? $row['CourseName'],
+      "category"    => [
+        "Level"   => $row['Level'],
+        "Length"  => (int) $row['DurationWeeks'],
+        "Subject" => $row['DepartmentName']
+      ]
+    ];
+  }
 
   $beginnerCourses = getCoursesByLevel($featuredCourses, "Beginner");
   $courseSummaries = getCourseSummaries($featuredCourses);
@@ -60,6 +94,7 @@
       <li><a href="#materials">Study Materials</a></li>
       <li><a href="#media">Video &amp; Audio</a></li>
       <li><a href="#announcements">Announcements</a></li>
+      <li><a href="add.php">Add Course</a></li>
     </ul>
   </nav>
 
@@ -78,31 +113,76 @@
         <p>StudyNest gives students one place to find courses, notes, tutorials and multimedia lessons. Pick a subject below and start learning today.</p>
       </section>
 
-      <!-- COURSES: printed with foreach -->
+      <!-- COURSES: from the database -->
       <section id="courses">
         <h2>Popular Courses</h2>
+
+        <form method="get" action="index.php#courses" class="search-form">
+          <input type="search" name="q" placeholder="Search courses"
+                 value="<?= htmlspecialchars($search) ?>">
+          <select name="filter">
+            <option value="">All levels</option>
+            <?php foreach ($levels as $l): ?>
+              <option value="<?= htmlspecialchars($l) ?>" <?= $filter === $l ? 'selected' : '' ?>>
+                <?= htmlspecialchars($l) ?>
+              </option>
+            <?php endforeach; ?>
+          </select>
+          <button type="submit">Search</button>
+          <a href="index.php#courses">Reset</a>
+        </form>
+
         <div class="card-row">
+          <?php if (!$featuredCourses): ?>
+            <p>No records found.</p>
+          <?php endif; ?>
+
           <?php foreach ($featuredCourses as $course): ?>
             <article class="card">
-              <img src="<?= $course["image"] ?>" alt="<?= $course["alt"] ?>">
-              <h3><?= $course["title"] ?></h3>
-              <p><?= $course["description"] ?></p>
-              <span class="tag"><?= $course["category"]["Subject"] ?> &middot; <?= $course["category"]["Level"] ?></span>
+              <?php if ($course["image"] !== ''): ?>
+                <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+              <?php endif; ?>
+              <h3><?= htmlspecialchars($course["title"]) ?></h3>
+              <p><?= htmlspecialchars($course["description"]) ?></p>
+              <span class="tag"><?= htmlspecialchars($course["category"]["Subject"]) ?> &middot; <?= htmlspecialchars($course["category"]["Level"]) ?></span>
               <a href="#">View course</a>
+              <a href="edit.php?id=<?= (int) $course["id"] ?>">Edit</a>
+              <a href="delete.php?id=<?= (int) $course["id"] ?>">Delete</a>
             </article>
           <?php endforeach; ?>
         </div>
+
+        <?php if ($totalPages > 1): ?>
+          <nav class="pagination">
+            <?php
+            for ($i = 1; $i <= $totalPages; $i++) {
+                $linkParams = ['page' => $i];
+                if ($search !== '') {
+                    $linkParams['q'] = $search;
+                }
+                if ($filter !== '') {
+                    $linkParams['filter'] = $filter;
+                }
+                $url = 'index.php?' . http_build_query($linkParams) . '#courses';
+                $class = $i === $page ? ' class="current"' : '';
+                echo '<a' . $class . ' href="' . htmlspecialchars($url) . '">' . $i . '</a> ';
+            }
+            ?>
+          </nav>
+        <?php endif; ?>
       </section>
 
-      <!-- BEGINNER COURSES: array_filter via getCoursesByLevel() -->
+      <!-- BEGINNER COURSES -->
       <section id="beginner">
         <h2>Beginner Courses</h2>
         <div class="card-row">
           <?php foreach ($beginnerCourses as $course): ?>
             <article class="card">
-              <img src="<?= $course["image"] ?>" alt="<?= $course["alt"] ?>">
-              <h3><?= $course["title"] ?></h3>
-              <p><?= $course["description"] ?></p>
+              <?php if ($course["image"] !== ''): ?>
+                <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+              <?php endif; ?>
+              <h3><?= htmlspecialchars($course["title"]) ?></h3>
+              <p><?= htmlspecialchars($course["description"]) ?></p>
               <span class="tag"><?= formatDuration($course["category"]["Length"]) ?></span>
               <a href="#">View course</a>
             </article>
@@ -110,17 +190,17 @@
         </div>
       </section>
 
-      <!-- COURSE AT A GLANCE: array_map via getCourseSummaries() -->
+      <!-- COURSE AT A GLANCE -->
       <section id="glance">
         <h2>Course at a glance</h2>
         <ul>
           <?php foreach ($courseSummaries as $summary): ?>
-            <li><?= $summary ?></li>
+            <li><?= htmlspecialchars($summary) ?></li>
           <?php endforeach; ?>
         </ul>
       </section>
 
-      <!-- TOTAL STUDY TIME: array_reduce via getTotalWeeks() -->
+      <!-- TOTAL STUDY TIME -->
       <section id="total">
         <p class="total-time">Total study time: <?= formatDuration($totalWeeks) ?></p>
       </section>
