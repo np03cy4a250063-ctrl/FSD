@@ -1,30 +1,67 @@
 <?php
+  require 'session_config.php';
   require_once 'functions.php';
   require_once 'connect.php';
+  $search  = trim($_GET['q'] ?? '');
+  $filter  = trim($_GET['filter'] ?? '');
+  $page    = max(1, (int) ($_GET['page'] ?? 1));
+  $perPage = 3; // small so pagination is easy to test; change to 10 later
 
-  $stmt = $pdo->prepare(
-    'SELECT c.CourseID, c.Title, c.Description, c.ImageURL, c.ImageAlt,
-            c.Level, c.LengthWeeks, cat.CategoryName
-     FROM Course c
-     JOIN Category cat ON cat.CategoryID = c.CategoryID
-     ORDER BY c.CourseID DESC'
-  );
+  $levels = ['Beginner', 'Intermediate', 'Advanced'];
+  if (!in_array($filter, $levels, true)) {
+    $filter = '';
+  }
+
+  $where  = [];
+  $params = [];
+  if ($search !== '') {
+    $where[] = 'c.CourseName LIKE :search';
+    $params['search'] = '%' . $search . '%';
+  }
+  if ($filter !== '') {
+    $where[] = 'c.Level = :filter';
+    $params['filter'] = $filter;
+  }
+  $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+  $fromSql  = ' FROM Course c JOIN Department d ON d.DepartmentID = c.DepartmentID';
+
+  $count = $pdo->prepare('SELECT COUNT(*)' . $fromSql . $whereSql);
+  $count->execute($params);
+  $totalRecords = (int) $count->fetchColumn();
+  $totalPages   = max(1, (int) ceil($totalRecords / $perPage));
+  $page         = min($page, $totalPages);
+  $offset       = ($page - 1) * $perPage;
+
+  $sql = 'SELECT c.CourseID, c.CourseName, c.Description, c.ImageURL, c.ImageFile, c.ImageAlt,
+                 c.Level, c.DurationWeeks, d.DepartmentName'
+       . $fromSql . $whereSql
+       . ' ORDER BY c.CourseID DESC LIMIT :limit OFFSET :offset';
+
+  $stmt = $pdo->prepare($sql);
+  foreach ($params as $key => $value) {
+    $stmt->bindValue(':' . $key, $value);
+  }
+  $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+  $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
   $stmt->execute();
   $rows = $stmt->fetchAll();
 
-  // Turn database rows into the same shape your functions already use
   $featuredCourses = [];
   foreach ($rows as $row) {
+    $image = !empty($row['ImageFile'])
+      ? 'uploads/' . rawurlencode($row['ImageFile'])
+      : ($row['ImageURL'] ?? '');
+
     $featuredCourses[] = [
       "id"          => (int) $row['CourseID'],
-      "title"       => $row['Title'],
+      "title"       => $row['CourseName'],
       "description" => $row['Description'] ?? '',
-      "image"       => $row['ImageURL'] ?? '',
-      "alt"         => $row['ImageAlt'] ?? $row['Title'],
+      "image"       => $image,
+      "alt"         => $row['ImageAlt'] ?? $row['CourseName'],
       "category"    => [
         "Level"   => $row['Level'],
-        "Length"  => (int) $row['LengthWeeks'],
-        "Subject" => $row['CategoryName']
+        "Length"  => (int) $row['DurationWeeks'],
+        "Subject" => $row['DepartmentName']
       ]
     ];
   }
@@ -58,6 +95,12 @@
       <li><a href="#media">Video &amp; Audio</a></li>
       <li><a href="#announcements">Announcements</a></li>
       <li><a href="add.php">Add Course</a></li>
+      <?php if (isset($_SESSION['user_id'])): ?>
+        <li><a href="logout.php">Logout (<?= htmlspecialchars($_SESSION['username']) ?>)</a></li>
+      <?php else: ?>
+        <li><a href="login.php">Login</a></li>
+        <li><a href="register.php">Register</a></li>
+      <?php endif; ?>
     </ul>
   </nav>
 
@@ -79,6 +122,22 @@
       <!-- COURSES: from the database -->
       <section id="courses">
         <h2>Popular Courses</h2>
+
+        <form method="get" action="index.php#courses" class="search-form">
+          <input type="search" name="q" placeholder="Search courses"
+                 value="<?= htmlspecialchars($search) ?>">
+          <select name="filter">
+            <option value="">All levels</option>
+            <?php foreach ($levels as $l): ?>
+              <option value="<?= htmlspecialchars($l) ?>" <?= $filter === $l ? 'selected' : '' ?>>
+                <?= htmlspecialchars($l) ?>
+              </option>
+            <?php endforeach; ?>
+          </select>
+          <button type="submit">Search</button>
+          <a href="index.php#courses">Reset</a>
+        </form>
+
         <div class="card-row">
           <?php if (!$featuredCourses): ?>
             <p>No records found.</p>
@@ -98,6 +157,25 @@
             </article>
           <?php endforeach; ?>
         </div>
+
+        <?php if ($totalPages > 1): ?>
+          <nav class="pagination">
+            <?php
+            for ($i = 1; $i <= $totalPages; $i++) {
+                $linkParams = ['page' => $i];
+                if ($search !== '') {
+                    $linkParams['q'] = $search;
+                }
+                if ($filter !== '') {
+                    $linkParams['filter'] = $filter;
+                }
+                $url = 'index.php?' . http_build_query($linkParams) . '#courses';
+                $class = $i === $page ? ' class="current"' : '';
+                echo '<a' . $class . ' href="' . htmlspecialchars($url) . '">' . $i . '</a> ';
+            }
+            ?>
+          </nav>
+        <?php endif; ?>
       </section>
 
       <!-- BEGINNER COURSES -->
